@@ -145,6 +145,13 @@ jobs:
               echo "::error::android-port/build_files/android not found in ${{ inputs.android_port_repo }}."
               exit 1
             fi
+            if [ -d "android-port/build_files/build_environment" ]; then
+              mkdir -p blender-src/build_files/build_environment
+              rsync -a android-port/build_files/build_environment/ blender-src/build_files/build_environment/
+            else
+              echo "::error::android-port/build_files/build_environment not found in ${{ inputs.android_port_repo }}."
+              exit 1
+            fi
           fi
 
       - name: Apply Android 9 (API ${{ inputs.android_api }}) compatibility patches
