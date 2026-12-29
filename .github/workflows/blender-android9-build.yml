@@ -174,13 +174,13 @@ jobs:
           fi
 
           # Cross-compile Android dependency prefix if missing from cache
-          # Note: deps/build.sh accepts individual library names (build_<name>) or NO args for the full set.
+          # Note: deps/build.sh accepts individual library names (build_<name>) or "all" for the full set.
           if [ ! -d "$BUILD_BASE/lib/android_arm64" ] && [ -f "build_files/android/deps/build.sh" ]; then
             echo "::notice::Cross-compiling Android arm64 dependencies into $BUILD_BASE/lib/android_arm64..."
             mkdir -p "$BUILD_BASE"
             chmod +x build_files/android/deps/build.sh
             export BLENDER_ANDROID_CONFIG="${{ inputs.build_config }}"
-            if ! bash build_files/android/deps/build.sh 2>&1 | tee ../deps-build.log; then
+            if ! bash build_files/android/deps/build.sh all 2>&1 | tee ../deps-build.log; then
               echo "::error::deps/build.sh failed; showing last 60 lines:"
               tail -n 60 ../deps-build.log
               exit 1
