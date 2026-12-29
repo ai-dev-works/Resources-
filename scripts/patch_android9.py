@@ -49,6 +49,29 @@ def patch_tree(source_dir: Path, api_level: int, driver_variant: str) -> None:
                 modified += 1
                 print(f"[PATCHED] {path.relative_to(source_dir)}")
 
+    minizip_build = source_dir / "build_files" / "android" / "deps" / "build.sh"
+    if minizip_build.is_file():
+        text = minizip_build.read_text(encoding="utf-8")
+        minizip_args = (
+            "    -DMZ_OPENSSL=OFF -DMZ_SIGNING=OFF -DMZ_LZMA=OFF -DMZ_ZSTD=OFF \\\n"
+        )
+        if "-DMZ_PPMD=OFF" not in text:
+            if text.count(minizip_args) != 1:
+                raise RuntimeError(
+                    f"Could not find the expected minizip-ng options in {minizip_build}"
+                )
+            minizip_build.write_text(
+                text.replace(
+                    minizip_args,
+                    "    -DMZ_OPENSSL=OFF -DMZ_SIGNING=OFF -DMZ_PPMD=OFF "
+                    "-DMZ_LZMA=OFF -DMZ_ZSTD=OFF \\\n",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            modified += 1
+            print(f"[PATCHED] {minizip_build.relative_to(source_dir)} (disabled PPMd)")
+
     print(f"[INFO] Scanned {scanned} files, updated {modified} files for API {api_level}.")
     if driver_variant == "turnip":
         print("[INFO] Turnip mode selected: recommended for Snapdragon/Adreno devices on Android 9.")
