@@ -195,6 +195,9 @@ jobs:
           fi
 
           if [ -f "build_files/android/build.py" ]; then
+            if [ -f "build_files/android/build_apk.sh" ]; then
+              chmod +x build_files/android/build_apk.sh
+            fi
             if ! python3 build_files/android/build.py "${{ inputs.build_config }}" --build-base "$BUILD_BASE" 2>&1 | tee ../build.log; then
               echo "::error::build.py failed (use_port_branch_directly=${{ inputs.use_port_branch_directly }}). Showing last 50 log lines:"
               tail -n 50 ../build.log
