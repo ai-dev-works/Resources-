@@ -88,6 +88,16 @@ def patch_tree(source_dir: Path, api_level: int, driver_variant: str) -> None:
         elif new_sdk_reset not in text:
             raise RuntimeError(f"Could not find the expected SDK/NDK reset in {build_apk}")
 
+        # Both Android feature profiles disable Draco, so CMake does not define its bridge target.
+        old_bridge_targets = 'ninja -C "$BUILD" blender bf_intern_meshopt_bridge bf_intern_draco_bridge'
+        new_bridge_targets = 'ninja -C "$BUILD" blender bf_intern_meshopt_bridge'
+        if old_bridge_targets in text:
+            build_apk.write_text(text.replace(old_bridge_targets, new_bridge_targets, 1), encoding="utf-8")
+            modified += 1
+            print(f"[PATCHED] {build_apk.relative_to(source_dir)} (dropped disabled Draco target)")
+        elif new_bridge_targets not in text:
+            raise RuntimeError(f"Could not find the expected Blender bridge targets in {build_apk}")
+
     build_py = source_dir / "build_files" / "android" / "build.py"
     if build_py.is_file():
         text = build_py.read_text(encoding="utf-8")
