@@ -106,6 +106,7 @@ jobs:
             blender-a9-ccache-
 
       - name: Restore prebuilt Android dependencies (lib/android_arm64)
+        id: restore-android-deps
         uses: actions/cache@v4
         with:
           path: ${{ env.BUILD_BASE }}/lib/android_arm64
@@ -177,9 +178,20 @@ jobs:
       - name: Fetch Linux host build libraries
         working-directory: blender-src
         run: |
-          python3 build_files/utils/make_update.py --no-blender --no-lfs-fallback
-          if [ ! -f "lib/linux_x64/jpeg/include/jpeglib.h" ]; then
-            echo "::error::Blender's Linux host libraries were not populated; host code generators need lib/linux_x64."
+          git lfs install --skip-repo
+          host_lib_url="$(git config --file .gitmodules --get submodule.lib/linux_x64.url)"
+          host_lib_branch="$(git config --file .gitmodules --get submodule.lib/linux_x64.branch)"
+          if [ -z "$host_lib_url" ] || [ -z "$host_lib_branch" ]; then
+            echo "::error::The source tree does not declare the Linux x64 host-library repository and branch."
+            exit 1
+          fi
+          mkdir -p lib
+          GIT_LFS_SKIP_SMUDGE=1 git -c credential.helper= clone --depth 1 \
+            --branch "$host_lib_branch" "$host_lib_url" lib/linux_x64
+          git -c credential.helper= -C lib/linux_x64 lfs pull --exclude=""
+          if [ ! -f "lib/linux_x64/jpeg/include/jpeglib.h" ] || \
+             [ ! -f "lib/linux_x64/tbb/lib/libtbb.so" ]; then
+            echo "::error::The Linux x64 host-library checkout is incomplete."
             exit 1
           fi
 
@@ -289,7 +301,7 @@ jobs:
           fi
 
       - name: Save completed Android dependencies cache after build failure
-        if: failure() && hashFiles('blender_build_android/lib/android_arm64/.blender-android-deps-complete') != ''
+        if: failure() && steps.restore-android-deps.outputs.cache-hit != 'true' && hashFiles('blender_build_android/lib/android_arm64/.blender-android-deps-complete') != ''
         uses: actions/cache/save@v4
         with:
           path: ${{ env.BUILD_BASE }}/lib/android_arm64
