@@ -104,11 +104,30 @@ def patch_tree(source_dir: Path, api_level: int, driver_variant: str) -> None:
         old_env_setup = 'f"unset ANDROID_HOME; source \'{SCRIPT_DIR / \'env.sh\'}\' >/dev/null && env"'
         new_env_setup = 'f"source \'{SCRIPT_DIR / \'env.sh\'}\' >/dev/null && env"'
         if old_env_setup in text:
-            build_py.write_text(text.replace(old_env_setup, new_env_setup, 1), encoding="utf-8")
+            text = text.replace(old_env_setup, new_env_setup, 1)
+            build_py.write_text(text, encoding="utf-8")
             modified += 1
             print(f"[PATCHED] {build_py.relative_to(source_dir)} (preserved SDK)")
         elif new_env_setup not in text:
             raise RuntimeError(f"Could not find the expected SDK environment setup in {build_py}")
+
+        old_shell = (
+            'def sh(script: str) -> None:\n'
+            '    """Run a snippet through the login shell so env.sh resolves the SDK."""\n'
+            '    run(["bash", "-lc", script])'
+        )
+        new_shell = (
+            'def sh(script: str) -> None:\n'
+            '    """Run a snippet with the configured Android toolchain environment."""\n'
+            '    run(["bash", "-c", script], env=tool_env())'
+        )
+        if old_shell in text:
+            text = text.replace(old_shell, new_shell, 1)
+            build_py.write_text(text, encoding="utf-8")
+            modified += 1
+            print(f"[PATCHED] {build_py.relative_to(source_dir)} (passed SDK to build shell)")
+        elif new_shell not in text:
+            raise RuntimeError(f"Could not find the expected build shell wrapper in {build_py}")
 
     print(f"[INFO] Scanned {scanned} files, updated {modified} files for API {api_level}.")
     if driver_variant == "turnip":
