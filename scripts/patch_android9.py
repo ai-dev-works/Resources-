@@ -121,6 +121,41 @@ def patch_tree(source_dir: Path, api_level: int, driver_variant: str) -> None:
             raise RuntimeError(f"Could not find the expected Android NDK default in {env_sh}")
         env_sh.write_text(text, encoding="utf-8")
 
+    uuid_cc = source_dir / "source" / "blender" / "blenlib" / "intern" / "uuid.cc"
+    if uuid_cc.is_file():
+        text = uuid_cc.read_text(encoding="utf-8")
+        old_seed = (
+            "    timespec ts;\n"
+            "    timespec_get(&ts, TIME_UTC);\n"
+            "    /* XOR the nanosecond and second fields, just in case the clock only has seconds resolution. */\n"
+            "    uint64_t seed = ts.tv_nsec;\n"
+            "    seed ^= ts.tv_sec;\n"
+            "    rng.seed(seed);"
+        )
+        new_seed = (
+            "    const auto now = std::chrono::system_clock::now().time_since_epoch();\n"
+            "    const uint64_t seed =\n"
+            "        std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();\n"
+            "    rng.seed(seed);"
+        )
+        old_time_include = "#include <ctime>"
+        new_time_include = "#include <chrono>"
+        changed = False
+        if old_seed in text:
+            text = text.replace(old_seed, new_seed, 1)
+            changed = True
+        elif new_seed not in text:
+            raise RuntimeError(f"Could not find the expected UUID seed setup in {uuid_cc}")
+        if old_time_include in text:
+            text = text.replace(old_time_include, new_time_include, 1)
+            changed = True
+        elif new_time_include not in text:
+            raise RuntimeError(f"Could not find the expected UUID time include in {uuid_cc}")
+        if changed:
+            uuid_cc.write_text(text, encoding="utf-8")
+            modified += 1
+            print(f"[PATCHED] {uuid_cc.relative_to(source_dir)} (portable UUID clock seed)")
+
     build_py = source_dir / "build_files" / "android" / "build.py"
     if build_py.is_file():
         text = build_py.read_text(encoding="utf-8")
