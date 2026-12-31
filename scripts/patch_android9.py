@@ -98,6 +98,29 @@ def patch_tree(source_dir: Path, api_level: int, driver_variant: str) -> None:
         elif new_bridge_targets not in text:
             raise RuntimeError(f"Could not find the expected Blender bridge targets in {build_apk}")
 
+    env_sh = source_dir / "build_files" / "android" / "env.sh"
+    if env_sh.is_file():
+        text = env_sh.read_text(encoding="utf-8")
+        old_sdk_home = 'export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_HOME_DEFAULT}"'
+        new_sdk_home = 'export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$ANDROID_HOME_DEFAULT}}"'
+        if old_sdk_home in text:
+            text = text.replace(old_sdk_home, new_sdk_home, 1)
+            modified += 1
+        elif new_sdk_home not in text:
+            raise RuntimeError(f"Could not find the expected Android SDK default in {env_sh}")
+
+        old_ndk_root = 'export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION}"'
+        new_ndk_root = (
+            'export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-${ANDROID_NDK_HOME:-'
+            '$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION}}"'
+        )
+        if old_ndk_root in text:
+            text = text.replace(old_ndk_root, new_ndk_root, 1)
+            modified += 1
+        elif new_ndk_root not in text:
+            raise RuntimeError(f"Could not find the expected Android NDK default in {env_sh}")
+        env_sh.write_text(text, encoding="utf-8")
+
     build_py = source_dir / "build_files" / "android" / "build.py"
     if build_py.is_file():
         text = build_py.read_text(encoding="utf-8")
