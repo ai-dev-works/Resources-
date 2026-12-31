@@ -24,6 +24,7 @@ TARGET_SUFFIXES = {".gradle", ".kts", ".cmake", ".txt", ".sh", ".py", ".xml"}
 
 
 def patch_tree(source_dir: Path, api_level: int, driver_variant: str) -> None:
+    package_sh = source_dir / "build_files" / "android" / "apk" / "package.sh"
     android_dirs = [
         source_dir / "build_files" / "android",
         source_dir / "source" / "creator",
@@ -43,11 +44,24 @@ def patch_tree(source_dir: Path, api_level: int, driver_variant: str) -> None:
             text = path.read_text(encoding="utf-8", errors="ignore")
             updated = text
             for regex, repl in PATTERNS:
+                if path == package_sh and regex is PATTERNS[0][0]:
+                    continue
                 updated = regex.sub(lambda m, r=repl: r(m, api_level), updated)
             if updated != text:
                 path.write_text(updated, encoding="utf-8")
                 modified += 1
                 print(f"[PATCHED] {path.relative_to(source_dir)}")
+
+    if package_sh.is_file():
+        text = package_sh.read_text(encoding="utf-8")
+        old_android_jar = 'ANDROID_JAR="$ANDROID_HOME/platforms/android-28/android.jar"'
+        new_android_jar = 'ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"'
+        if old_android_jar in text:
+            package_sh.write_text(text.replace(old_android_jar, new_android_jar, 1), encoding="utf-8")
+            modified += 1
+            print(f"[PATCHED] {package_sh.relative_to(source_dir)} (compile against API 35)")
+        elif new_android_jar not in text:
+            raise RuntimeError(f"Could not find the Android Java API jar in {package_sh}")
 
     minizip_build = source_dir / "build_files" / "android" / "deps" / "build.sh"
     if minizip_build.is_file():
@@ -155,6 +169,84 @@ def patch_tree(source_dir: Path, api_level: int, driver_variant: str) -> None:
             uuid_cc.write_text(text, encoding="utf-8")
             modified += 1
             print(f"[PATCHED] {uuid_cc.relative_to(source_dir)} (portable UUID clock seed)")
+
+    activity_java = (
+        source_dir
+        / "build_files"
+        / "android"
+        / "apk"
+        / "app"
+        / "src"
+        / "main"
+        / "java"
+        / "org"
+        / "blender"
+        / "blender"
+        / "BlenderActivity.java"
+    )
+    if activity_java.is_file():
+        text = activity_java.read_text(encoding="utf-8")
+        old_volume_root = (
+            "        if (uuid.equalsIgnoreCase(volume.getUuid())) {\n"
+            "          return volume.getDirectory();\n"
+            "        }"
+        )
+        new_volume_root = (
+            "        if (uuid.equalsIgnoreCase(volume.getUuid())) {\n"
+            "          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {\n"
+            "            return volume.getDirectory();\n"
+            "          }\n"
+            "          return null;\n"
+            "        }"
+        )
+        old_soc_values = (
+            '      String vendor = Build.SOC_MANUFACTURER;\n'
+            '      if ("QTI".equalsIgnoreCase(vendor)) {\n'
+            '        vendor = "Qualcomm";\n'
+            "      }\n"
+            "      String soc = joinNonEmpty(vendor, Build.SOC_MODEL);\n"
+            "      if (!soc.isEmpty()) {\n"
+            '        Os.setenv("BLENDER_ANDROID_SOC", soc, true);\n'
+            "      }"
+        )
+        new_soc_values = (
+            "      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {\n"
+            "        String vendor = Build.SOC_MANUFACTURER;\n"
+            '        if ("QTI".equalsIgnoreCase(vendor)) {\n'
+            '          vendor = "Qualcomm";\n'
+            "        }\n"
+            "        String soc = joinNonEmpty(vendor, Build.SOC_MODEL);\n"
+            "        if (!soc.isEmpty()) {\n"
+            '          Os.setenv("BLENDER_ANDROID_SOC", soc, true);\n'
+            "        }\n"
+            "      }"
+        )
+        old_physical_keyboard = (
+            "    return device != null && device.isEnabled() && !device.isVirtual() && device.isExternal()\n"
+            "        && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;"
+        )
+        new_physical_keyboard = (
+            "    if (device == null || !device.isEnabled() || device.isVirtual()) {\n"
+            "      return false;\n"
+            "    }\n"
+            "    return (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || device.isExternal())\n"
+            "        && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;"
+        )
+        changed = False
+        for old, new, label in (
+            (old_volume_root, new_volume_root, "storage volume API guard"),
+            (old_soc_values, new_soc_values, "SoC API guard"),
+            (old_physical_keyboard, new_physical_keyboard, "keyboard API guard"),
+        ):
+            if old in text:
+                text = text.replace(old, new, 1)
+                changed = True
+            elif new not in text:
+                raise RuntimeError(f"Could not find the expected {label} in {activity_java}")
+        if changed:
+            activity_java.write_text(text, encoding="utf-8")
+            modified += 1
+            print(f"[PATCHED] {activity_java.relative_to(source_dir)} (guarded APIs newer than Android 9)")
 
     build_py = source_dir / "build_files" / "android" / "build.py"
     if build_py.is_file():
