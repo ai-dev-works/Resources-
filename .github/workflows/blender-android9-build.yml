@@ -78,7 +78,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            git cmake ninja-build ccache meson patchelf python3 python3-pip \
+            git git-lfs cmake ninja-build ccache meson patchelf python3 python3-pip \
             build-essential clang lld pkg-config unzip curl rsync
 
       - name: Set up Android SDK, NDK & CMake
@@ -174,6 +174,17 @@ jobs:
             fi
           fi
 
+      - name: Restore required Blender startup asset from Git LFS
+        working-directory: blender-src
+        run: |
+          git lfs install --local
+          git -c credential.helper= lfs pull --include="release/datafiles/startup.blend" --exclude=""
+          startup_file="release/datafiles/startup.blend"
+          if [ ! -s "$startup_file" ] || [ "$(stat -c '%s' "$startup_file")" -lt 1024 ]; then
+            echo "::error::The Blender startup asset is missing or still a Git LFS pointer."
+            exit 1
+          fi
+
       - name: Apply Android 9 (API ${{ inputs.android_api }}) compatibility patches
         run: |
           python3 ci-helpers/scripts/patch_android9.py \
@@ -221,7 +232,8 @@ jobs:
 
           # Cross-compile Android dependency prefix if missing from cache
           # Note: deps/build.sh accepts individual library names (build_<name>) or "all" for the full set.
-          if { [ ! -f "$BUILD_BASE/lib/android_arm64/jpeg/include/jpeglib.h" ] || \
+          if { [ ! -f "$BUILD_BASE/lib/android_arm64/.blender-android-deps-complete" ] || \
+               [ ! -f "$BUILD_BASE/lib/android_arm64/jpeg/include/jpeglib.h" ] || \
                [ ! -f "$BUILD_BASE/lib/android_arm64/jpeg/lib/libjpeg.a" ]; } && \
              [ -f "build_files/android/deps/build.sh" ]; then
             echo "::notice::Cross-compiling Android arm64 dependencies into $BUILD_BASE/lib/android_arm64..."
@@ -233,6 +245,7 @@ jobs:
               tail -n 60 ../deps-build.log
               exit 1
             fi
+            touch "$BUILD_BASE/lib/android_arm64/.blender-android-deps-complete"
           fi
 
           if [ ! -f "$BUILD_BASE/lib/android_arm64/jpeg/include/jpeglib.h" ] || \
@@ -265,6 +278,13 @@ jobs:
               -DWITH_PYTHON=ON 2>&1 | tee ../build.log
             cmake --build ../blender_build_android --parallel 2>&1 | tee -a ../build.log
           fi
+
+      - name: Save completed Android dependencies cache after build failure
+        if: failure() && hashFiles('blender_build_android/lib/android_arm64/.blender-android-deps-complete') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.BUILD_BASE }}/lib/android_arm64
+          key: blender-a9-deps-${{ inputs.android_port_repo }}-${{ inputs.build_config }}-${{ inputs.android_api }}-${{ env.NDK_VERSION }}
 
       - name: Collect build outputs & logs
         if: always()
