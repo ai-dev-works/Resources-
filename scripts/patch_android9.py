@@ -140,16 +140,55 @@ def patch_tree(source_dir: Path, api_level: int, driver_variant: str) -> None:
             '    """Run a snippet through the login shell so env.sh resolves the SDK."""\n'
             '    run(["bash", "-lc", script])'
         )
-        new_shell = (
+        previous_shell = (
             'def sh(script: str) -> None:\n'
             '    """Run a snippet with the configured Android toolchain environment."""\n'
             '    run(["bash", "-c", script], env=tool_env())'
         )
+        new_shell = (
+            'def sh(script: str) -> None:\n'
+            '    """Run a snippet with the configured Android toolchain environment."""\n'
+            '    environment = tool_env()\n'
+            '    android_home = (\n'
+            '        os.environ.get("ANDROID_HOME")\n'
+            '        or os.environ.get("ANDROID_SDK_ROOT")\n'
+            '        or environment.get("ANDROID_HOME")\n'
+            '    )\n'
+            '    ndk_root = (\n'
+            '        os.environ.get("ANDROID_NDK_ROOT")\n'
+            '        or os.environ.get("ANDROID_NDK_HOME")\n'
+            '        or environment.get("ANDROID_NDK_ROOT")\n'
+            '        or environment.get("ANDROID_NDK_HOME")\n'
+            '    )\n'
+            '    if not android_home or not ndk_root:\n'
+            '        raise RuntimeError("Android SDK/NDK paths are missing from the build environment")\n'
+            '    environment["ANDROID_HOME"] = android_home\n'
+            '    environment["ANDROID_SDK_ROOT"] = android_home\n'
+            '    environment["ANDROID_NDK_ROOT"] = ndk_root\n'
+            '    environment["ANDROID_NDK_HOME"] = ndk_root\n'
+            '    print(f"[build.py] Android SDK: {android_home}; NDK: {ndk_root}", flush=True)\n'
+            '    exports = (\n'
+            '        f"export ANDROID_HOME={shlex.quote(android_home)}; "\n'
+            '        f"export ANDROID_SDK_ROOT={shlex.quote(android_home)}; "\n'
+            '        f"export ANDROID_NDK_ROOT={shlex.quote(ndk_root)}; "\n'
+            '        f"export ANDROID_NDK_HOME={shlex.quote(ndk_root)}"\n'
+            '    )\n'
+            '    run(["bash", "-c", f"{exports}\\n{script}"], env=environment)'
+        )
+        if "import shlex\n" not in text:
+            if "import shutil\n" not in text:
+                raise RuntimeError(f"Could not find the standard-library imports in {build_py}")
+            text = text.replace("import shutil\n", "import shlex\nimport shutil\n", 1)
         if old_shell in text:
             text = text.replace(old_shell, new_shell, 1)
             build_py.write_text(text, encoding="utf-8")
             modified += 1
-            print(f"[PATCHED] {build_py.relative_to(source_dir)} (passed SDK to build shell)")
+            print(f"[PATCHED] {build_py.relative_to(source_dir)} (exported SDK/NDK to build shell)")
+        elif previous_shell in text:
+            text = text.replace(previous_shell, new_shell, 1)
+            build_py.write_text(text, encoding="utf-8")
+            modified += 1
+            print(f"[PATCHED] {build_py.relative_to(source_dir)} (exported SDK/NDK to build shell)")
         elif new_shell not in text:
             raise RuntimeError(f"Could not find the expected build shell wrapper in {build_py}")
 
