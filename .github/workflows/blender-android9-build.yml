@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       blender_ref:
-        description: "Upstream Blender ref (4.6 does not exist; 4.5 LTS is the final 4.x release)"
+        description: "Upstream Blender ref (informational when using the Android port's native source tree)"
         required: true
         default: "blender-v4.5-release"
         type: string
@@ -38,9 +38,9 @@ on:
         default: "28"
         type: string
       use_port_branch_directly:
-        description: "True = build port's native 5.3 tree patched to API 28; False = check out blender_ref and overlay build_files/android/"
+        description: "Use the Android port's integrated Blender source and Android CMake platform (required)"
         required: true
-        default: false
+        default: true
         type: boolean
 
 env:
@@ -57,6 +57,13 @@ jobs:
     timeout-minutes: 360
 
     steps:
+      - name: Validate Android source mode
+        run: |
+          if [ "${{ inputs.use_port_branch_directly }}" != "true" ]; then
+            echo "::error::This build requires the Android port's integrated Blender source tree. Set use_port_branch_directly to true; an upstream Blender checkout does not include the Android CMake platform integration."
+            exit 1
+          fi
+
       - name: Maximize runner disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk/* /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -77,10 +84,12 @@ jobs:
       - name: Set up Android SDK, NDK & CMake
         uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-34 platforms;android-28 build-tools;34.0.0 ndk;${{ env.NDK_VERSION }} cmake;${{ env.CMAKE_VERSION }}"
+          packages: "platform-tools platforms;android-35 platforms;android-34 platforms;android-28 build-tools;35.0.1 ndk;${{ env.NDK_VERSION }} cmake;${{ env.CMAKE_VERSION }}"
 
       - name: Export Android NDK environment
         run: |
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+          echo "ANDROID_NDK_VERSION=$NDK_VERSION" >> $GITHUB_ENV
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> $GITHUB_ENV
           echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> $GITHUB_ENV
           echo "ANDROID_PLATFORM=android-${{ inputs.android_api }}" >> $GITHUB_ENV
@@ -117,6 +126,17 @@ jobs:
       - name: Prepare target Blender source tree (${{ inputs.blender_ref }})
         run: |
           if [ "${{ inputs.use_port_branch_directly }}" = "true" ]; then
+            for file in \
+              build_files/android/build.py \
+              build_files/android/build_apk.sh \
+              build_files/android/deps/build.sh \
+              build_files/android/env.sh \
+              build_files/cmake/platform/platform_android.cmake; do
+              if [ ! -f "android-port/$file" ]; then
+                echo "::error::${{ inputs.android_port_repo }} is missing required Android build file $file."
+                exit 1
+              fi
+            done
             echo "::notice::Using native ${{ inputs.android_port_repo }} branch directly (Blender 5.3+) patched for API ${{ inputs.android_api }}."
             ln -sfn "$(pwd)/android-port" "$(pwd)/blender-src"
           else
@@ -177,12 +197,33 @@ jobs:
 
           if [ -f "build_files/android/env.sh" ]; then
             # shellcheck disable=SC1091
-            source build_files/android/env.sh || true
+            source build_files/android/env.sh
+          fi
+          if [ ! -f "$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" ]; then
+            echo "::error::Android NDK toolchain not found at $ANDROID_NDK_ROOT; refusing a host-only CMake configure."
+            exit 1
+          fi
+          if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ]; then
+            echo "::error::Android platform 35 is required by the APK packager."
+            exit 1
+          fi
+          for tool in aapt2 d8 zipalign apksigner; do
+            if [ ! -x "$ANDROID_HOME/build-tools/35.0.1/$tool" ]; then
+              echo "::error::Android build tool $tool is missing from build-tools/35.0.1."
+              exit 1
+            fi
+          done
+
+          if [ ! -f "build_files/cmake/platform/platform_android.cmake" ]; then
+            echo "::error::The source tree lacks Blender's Android CMake platform integration."
+            exit 1
           fi
 
           # Cross-compile Android dependency prefix if missing from cache
           # Note: deps/build.sh accepts individual library names (build_<name>) or "all" for the full set.
-          if [ ! -d "$BUILD_BASE/lib/android_arm64" ] && [ -f "build_files/android/deps/build.sh" ]; then
+          if { [ ! -f "$BUILD_BASE/lib/android_arm64/jpeg/include/jpeglib.h" ] || \
+               [ ! -f "$BUILD_BASE/lib/android_arm64/jpeg/lib/libjpeg.a" ]; } && \
+             [ -f "build_files/android/deps/build.sh" ]; then
             echo "::notice::Cross-compiling Android arm64 dependencies into $BUILD_BASE/lib/android_arm64..."
             mkdir -p "$BUILD_BASE"
             chmod +x build_files/android/deps/build.sh
@@ -192,6 +233,12 @@ jobs:
               tail -n 60 ../deps-build.log
               exit 1
             fi
+          fi
+
+          if [ ! -f "$BUILD_BASE/lib/android_arm64/jpeg/include/jpeglib.h" ] || \
+             [ ! -f "$BUILD_BASE/lib/android_arm64/jpeg/lib/libjpeg.a" ]; then
+            echo "::error::The Android JPEG dependency is incomplete under $BUILD_BASE/lib/android_arm64; refusing CMake configuration."
+            exit 1
           fi
 
           if [ -f "build_files/android/build.py" ]; then

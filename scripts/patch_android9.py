@@ -72,6 +72,34 @@ def patch_tree(source_dir: Path, api_level: int, driver_variant: str) -> None:
             modified += 1
             print(f"[PATCHED] {minizip_build.relative_to(source_dir)} (disabled PPMd)")
 
+    build_apk = source_dir / "build_files" / "android" / "build_apk.sh"
+    if build_apk.is_file():
+        text = build_apk.read_text(encoding="utf-8")
+        old_sdk_reset = (
+            "# Drop any leaked Android Studio SDK/NDK paths so env.sh picks the Homebrew ones\n"
+            "# (Studio's SDK lacks our build-tools/NDK version).\n"
+            "unset ANDROID_HOME ANDROID_NDK_ROOT ANDROID_NDK_HOME\n"
+        )
+        new_sdk_reset = "# Preserve SDK and NDK paths supplied by the caller; env.sh fills unset values.\n"
+        if old_sdk_reset in text:
+            build_apk.write_text(text.replace(old_sdk_reset, new_sdk_reset, 1), encoding="utf-8")
+            modified += 1
+            print(f"[PATCHED] {build_apk.relative_to(source_dir)} (preserved SDK/NDK)")
+        elif new_sdk_reset not in text:
+            raise RuntimeError(f"Could not find the expected SDK/NDK reset in {build_apk}")
+
+    build_py = source_dir / "build_files" / "android" / "build.py"
+    if build_py.is_file():
+        text = build_py.read_text(encoding="utf-8")
+        old_env_setup = 'f"unset ANDROID_HOME; source \'{SCRIPT_DIR / \'env.sh\'}\' >/dev/null && env"'
+        new_env_setup = 'f"source \'{SCRIPT_DIR / \'env.sh\'}\' >/dev/null && env"'
+        if old_env_setup in text:
+            build_py.write_text(text.replace(old_env_setup, new_env_setup, 1), encoding="utf-8")
+            modified += 1
+            print(f"[PATCHED] {build_py.relative_to(source_dir)} (preserved SDK)")
+        elif new_env_setup not in text:
+            raise RuntimeError(f"Could not find the expected SDK environment setup in {build_py}")
+
     print(f"[INFO] Scanned {scanned} files, updated {modified} files for API {api_level}.")
     if driver_variant == "turnip":
         print("[INFO] Turnip mode selected: recommended for Snapdragon/Adreno devices on Android 9.")
