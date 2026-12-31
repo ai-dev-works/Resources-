@@ -101,6 +101,30 @@ def patch_tree(source_dir: Path, api_level: int, driver_variant: str) -> None:
     build_py = source_dir / "build_files" / "android" / "build.py"
     if build_py.is_file():
         text = build_py.read_text(encoding="utf-8")
+        old_tool_env = (
+            "    \"\"\"env.sh settings merged over the caller's environment.\n"
+            "\n"
+            "    zipalign and apksigner are wrapper scripts that need JAVA_HOME and the SDK\n"
+            "    on PATH, so they cannot inherit a bare environment.\n"
+            "    \"\"\"\n"
+            "    merged = dict(os.environ)\n"
+            "    merged.update(env_from_env_sh())\n"
+            "    return merged"
+        )
+        new_tool_env = (
+            '    """Use env.sh defaults while preserving caller-provided toolchain paths."""\n'
+            "    merged = env_from_env_sh()\n"
+            "    merged.update(os.environ)\n"
+            "    return merged"
+        )
+        if old_tool_env in text:
+            text = text.replace(old_tool_env, new_tool_env, 1)
+            build_py.write_text(text, encoding="utf-8")
+            modified += 1
+            print(f"[PATCHED] {build_py.relative_to(source_dir)} (prioritized caller toolchain)")
+        elif new_tool_env not in text:
+            raise RuntimeError(f"Could not find the expected tool environment setup in {build_py}")
+
         old_env_setup = 'f"unset ANDROID_HOME; source \'{SCRIPT_DIR / \'env.sh\'}\' >/dev/null && env"'
         new_env_setup = 'f"source \'{SCRIPT_DIR / \'env.sh\'}\' >/dev/null && env"'
         if old_env_setup in text:
